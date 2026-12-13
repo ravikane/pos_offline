@@ -1,3 +1,14 @@
+# Builds installers for Windows, Linux, macOS and Android on GitHub's free runners
+# and attaches them to a draft GitHub Release.
+#
+# Android signing (recommended, so phones can install updates over old versions):
+# add repository secrets ANDROID_KEY_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# (see README → Android). Without them a debug-signed APK is built for testing.
+#
+# Run it: GitHub → Actions → "Release" → Run workflow
+# (or push to a branch named `release`).
+# Then open Releases, check the draft, and press Publish.
+
 name: Release
 
 on:
@@ -17,9 +28,9 @@ jobs:
             args: ""
           - platform: ubuntu-22.04
             args: ""
-          - platform: macos-latest
+          - platform: macos-latest # Apple Silicon
             args: "--target aarch64-apple-darwin"
-          - platform: macos-latest
+          - platform: macos-latest # Intel Macs
             args: "--target x86_64-apple-darwin"
 
     runs-on: ${{ matrix.platform }}
@@ -52,9 +63,120 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v__VERSION__
+          tagName: v__VERSION__ # replaced with the version in tauri.conf.json
           releaseName: "Offline POS v__VERSION__"
           releaseBody: "Download the installer for your computer from the Assets below."
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  android:
+    runs-on: ubuntu-latest # comes with the Android SDK and NDK installed
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read app version
+        id: version
+        run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Point Tauri at the Android NDK
+        run: |
+          if [ -n "$ANDROID_NDK_LATEST_HOME" ] && [ -d "$ANDROID_NDK_LATEST_HOME" ]; then
+            NDK="$ANDROID_NDK_LATEST_HOME"
+          else
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" > /dev/null
+            NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
+          echo "Using NDK at $NDK"
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Create the Android project
+        run: |
+          npx tauri android init --ci
+          npx tauri icon app-icon.png
+
+      - name: Set up release signing
+        env:
+          KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEY_BASE64" ]; then
+            echo "::warning::No ANDROID_KEY_BASE64 secret: building a debug-signed APK for testing."
+            exit 0
+          fi
+          echo "$KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/keystore.jks"
+          {
+            echo "keyAlias=$KEY_ALIAS"
+            echo "password=$KEY_PASSWORD"
+            echo "storeFile=$RUNNER_TEMP/keystore.jks"
+          } > src-tauri/gen/android/keystore.properties
+          node scripts/android-signing.mjs
+          echo "SIGNED=1" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: |
+          if [ "$SIGNED" = "1" ]; then
+            npx tauri android build --apk
+          else
+            npx tauri android build --apk --debug
+          fi
+
+      - name: Collect APK
+        run: |
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | grep -i universal | head -1)
+          [ -z "$APK" ] && APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -1)
+          echo "Built: $APK"
+          SUFFIX=$([ "$SIGNED" = "1" ] && echo "android" || echo "android-debug")
+          mkdir -p out && cp "$APK" "out/Offline-POS_${{ steps.version.outputs.version }}_${SUFFIX}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: out/*.apk
+
+  attach-android:
+    needs: [publish-tauri, android]
+    if: always() && needs.android.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+
+      - name: Add the APK to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.android.outputs.version }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" ./*.apk --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" ./*.apk --draft --title "Offline POS $TAG" \
+              --notes "Download the installer for your device from the Assets below." --repo "$GITHUB_REPOSITORY"
+          fi
