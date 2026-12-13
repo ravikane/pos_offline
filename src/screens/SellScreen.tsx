@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, PayMethod, Product, Sale } from "../api";
 import { useApp } from "../App";
 import { Modal, MoneyInput, Receipt } from "../components";
+import { canPrint, isMobile } from "../platform";
 import { currencySymbol, money, num, parseMoney, percent, quickCash, taxFor } from "../money";
 
 interface Line {
@@ -24,7 +25,30 @@ export default function SellScreen() {
     loadProducts();
   }, []);
 
-  const focusScan = () => setTimeout(() => scanRef.current?.focus(), 0);
+  // On phones, focusing the box would pop up the on-screen keyboard after every item.
+  const focusScan = () => {
+    if (!isMobile) setTimeout(() => scanRef.current?.focus(), 0);
+  };
+
+  async function scanWithCamera() {
+    try {
+      const { scan, checkPermissions, requestPermissions, Format } = await import("@tauri-apps/plugin-barcode-scanner");
+      let perm = await checkPermissions();
+      if (perm !== "granted") perm = await requestPermissions();
+      if (perm !== "granted") return notify("Allow camera access to scan barcodes", "error");
+      const result = await scan({
+        windowed: false,
+        formats: [Format.EAN13, Format.EAN8, Format.UPC_A, Format.UPC_E, Format.Code128, Format.Code39, Format.QRCode],
+      });
+      const found = await api.findProduct(result.content);
+      if (found) add(found);
+      else notify(`No product with barcode "${result.content}"`, "error");
+    } catch (e) {
+      // Closing the camera without scanning lands here too; that is not an error worth showing.
+      const msg = String(e ?? "");
+      if (!/cancel/i.test(msg)) fail(e);
+    }
+  }
 
   const subtotal = cart.reduce((s, l) => s + l.product.price * l.qty, 0);
   const discount = Math.min(parseMoney(discountText) ?? 0, subtotal);
@@ -125,15 +149,22 @@ export default function SellScreen() {
   return (
     <div className="sell">
       <section className="panel catalog">
-        <input
-          ref={scanRef}
-          className="scan"
-          autoFocus
-          placeholder="Scan barcode or type a product name, then Enter"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && onScan()}
-        />
+        <div className="scan-row">
+          <input
+            ref={scanRef}
+            className="scan"
+            autoFocus={!isMobile}
+            placeholder={isMobile ? "Search or type a barcode" : "Scan barcode or type a product name, then Enter"}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && onScan()}
+          />
+          {isMobile && (
+            <button className="primary camera" onClick={scanWithCamera}>
+              Scan
+            </button>
+          )}
+        </div>
         <div className="grid">
           {matches.map((p) => (
             <button key={p.id} className="product-tile" onClick={() => add(p)}>
@@ -226,7 +257,7 @@ export default function SellScreen() {
             <Receipt sale={done} settings={settings} />
           </div>
           <div className="actions">
-            <button onClick={() => print(<Receipt sale={done} settings={settings} />)}>Print receipt</button>
+            {canPrint && <button onClick={() => print(<Receipt sale={done} settings={settings} />)}>Print receipt</button>}
             <button className="primary" autoFocus onClick={newSale}>
               New sale (Enter)
             </button>

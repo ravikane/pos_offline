@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, Shift, ShiftReport } from "../api";
 import { useApp } from "../App";
 import { Modal, MoneyInput, ShiftReportView } from "../components";
+import { canPrint } from "../platform";
 import { currencySymbol, dateTime, money, parseMoney } from "../money";
 
 export default function ShiftScreen() {
@@ -147,7 +148,9 @@ export default function ShiftScreen() {
             <ShiftReportView report={viewing} shopName={settings.shopName} />
           </div>
           <div className="actions">
-            <button onClick={() => print(<ShiftReportView report={viewing} shopName={settings.shopName} />)}>Print</button>
+            {canPrint && (
+              <button onClick={() => print(<ShiftReportView report={viewing} shopName={settings.shopName} />)}>Print</button>
+            )}
             <button className="primary" autoFocus onClick={() => setViewing(null)}>
               Done
             </button>

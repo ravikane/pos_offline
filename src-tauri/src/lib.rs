@@ -167,6 +167,9 @@ fn backup_now(state: State<AppState>) -> Res<String> {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            #[cfg(mobile)]
+            app.handle().plugin(tauri_plugin_barcode_scanner::init())?;
+
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let conn = db::open(&data_dir.join("pos.db"))?;

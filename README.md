@@ -130,3 +130,62 @@ The entity types are `product`, `stock_adjustment`, `shift_open`, `shift_close`,
 - Sales reports by day and by product, and CSV export
 - Import products from a CSV file
 - Two-way sync, so price changes from head office reach every till
+
+## Publishing free on GitHub
+
+`.github/workflows/release.yml` builds installers for Windows (`.msi`, `.exe`), Linux (`.deb`, `.AppImage`, `.rpm`) and macOS (`.dmg`) on GitHub's servers.
+
+1. Push this project to a GitHub repository. GitHub Actions is free for public repositories; private ones get a monthly allowance of free minutes.
+2. Go to **Settings → Actions → General → Workflow permissions** and choose **Read and write permissions**.
+3. Go to **Actions → Release → Run workflow**. A full build takes about 15–25 minutes.
+4. Go to **Releases**, open the draft, and press **Publish**. Anyone can now download the installer from that page.
+
+To release a new version, raise `version` in `src-tauri/tauri.conf.json` (for example to `0.2.0`) and run the workflow again.
+
+The installers aren't code-signed, so Windows shows a SmartScreen warning ("More info → Run anyway") and macOS needs right-click → Open the first time. Signing certificates cost money and can be added later.
+
+## Android
+
+The same app runs on Android phones and tablets (Android 7 or newer).
+
+- **Same code:** Rust, SQLite and React, with a layout that fits phone screens.
+- **Camera scanning:** on Android, a **Scan** button next to the search box opens the camera and reads EAN-13, EAN-8, UPC, Code 128, Code 39 and QR barcodes. Bluetooth barcode scanners also work, because they type like a keyboard.
+- **Printing:** Android's web view has no print dialog, so the Print buttons are hidden there. Receipts still show on screen. Bluetooth thermal printing would be a next step.
+- **Data:** stays on the device, in the app's private storage. Sync works the same way as on desktop.
+
+### Get the APK
+
+The **Release** workflow builds `Offline-POS_<version>_android.apk` and attaches it to the draft release, next to the desktop installers. It's also on the workflow run page, under **Artifacts → android-apk**.
+
+To install it, open the APK on the phone and allow **Install unknown apps** for your browser or file manager when Android asks.
+
+### Sign it with your own key (do this once)
+
+Without a key, GitHub builds a **debug** APK (`_android-debug.apk`). It's fine for testing, but every build has a different signature, so a phone can't update from one version to the next without uninstalling first, and uninstalling deletes the shop's data. For real use, sign with one key that never changes:
+
+1. Create the key on your computer (it needs Java; on Ubuntu run `sudo apt install openjdk-17-jdk-headless`):
+   ```bash
+   keytool -genkey -v -keystore ~/upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+   ```
+   Remember the password. **Back up `upload-keystore.jks`.** If you lose it, you can never ship an update that installs over the old app.
+2. Turn it into text:
+   ```bash
+   base64 -w 0 ~/upload-keystore.jks > keystore-base64.txt
+   ```
+3. On GitHub, go to **Settings → Secrets and variables → Actions → New repository secret** and add three secrets:
+   - `ANDROID_KEY_BASE64`: the contents of `keystore-base64.txt`
+   - `ANDROID_KEY_ALIAS`: `upload`
+   - `ANDROID_KEY_PASSWORD`: the password from step 1
+4. Delete `keystore-base64.txt`, then run the Release workflow again. You'll now get `_android.apk`.
+
+**Never commit the `.jks` file or its password to the repository.**
+
+### Develop on your own Android phone (optional)
+
+Install Android Studio (with the SDK, NDK and command-line tools), set `ANDROID_HOME` and `NDK_HOME` as described in https://v2.tauri.app/start/prerequisites/, and add the Rust targets:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+npx tauri android init
+npx tauri android dev      # runs on a phone connected with USB debugging, or on an emulator
+```

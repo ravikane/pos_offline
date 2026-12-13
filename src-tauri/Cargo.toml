@@ -23,3 +23,7 @@ ureq = "2"
 [profile.release]
 opt-level = "s"
 lto = true
+
+# Camera barcode scanning, only compiled into the Android/iOS app.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "2.5"

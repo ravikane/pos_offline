@@ -1,6 +1,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import { api, errorText, Settings, Shift, SyncStatus } from "./api";
 import { configureMoney } from "./money";
+import { canPrint } from "./platform";
 import SellScreen from "./screens/SellScreen";
 import SalesScreen from "./screens/SalesScreen";
 import ProductsScreen from "./screens/ProductsScreen";
@@ -114,7 +115,10 @@ export default function App() {
     },
     notify,
     fail,
-    print: setPrintNode,
+    // Android's web view has no print dialog, so printing is switched off there.
+    print: (node: ReactNode) => {
+      if (canPrint) setPrintNode(node);
+    },
     goTo: setTab,
     refreshSync,
   };

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, Sale, SaleSummary } from "../api";
 import { useApp } from "../App";
 import { Modal, Receipt } from "../components";
+import { canPrint } from "../platform";
 import { dateTime, methodLabel, money, num } from "../money";
 
 export default function SalesScreen() {
@@ -75,7 +76,9 @@ export default function SalesScreen() {
               <div className="note">Already refunded: {money(selected.refundedTotal)}</div>
             )}
             <div className="actions">
-              <button onClick={() => print(<Receipt sale={selected} settings={settings} reprint />)}>Reprint</button>
+              {canPrint && (
+                <button onClick={() => print(<Receipt sale={selected} settings={settings} reprint />)}>Reprint</button>
+              )}
               {selected.kind === "sale" && (
                 <button className="danger" disabled={!refundable} onClick={() => setRefunding(true)}>
                   Refund items

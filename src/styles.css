@@ -177,10 +177,43 @@ main { flex: 1; min-height: 0; padding: 16px; }
 .r-gap { margin-top: 6px; }
 .r-item { margin-bottom: 2px; }
 
+/* Sell screen scan row */
+.scan-row { display: flex; gap: 8px; }
+.scan-row .scan { flex: 1; }
+.camera { font-size: 16px; padding: 0 20px; }
+
 /* Toasts */
 .toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 20; }
 .toast { padding: 10px 16px; border-radius: 8px; background: var(--text); color: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15); }
 .toast.error { background: var(--danger); }
+
+/* Phones and small tablets */
+@media (max-width: 900px) {
+  :root { font-size: 16px; }
+  .topbar { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+  .brand { flex: 1; }
+  .topbar nav { order: 3; flex: 1 0 100%; overflow-x: auto; scrollbar-width: none; }
+  .tab { white-space: nowrap; padding: 10px 12px; }
+  kbd { display: none; }
+  main { padding: 8px; overflow: auto; }
+  .split { grid-template-columns: 1fr; height: auto; }
+  .panel.full { height: auto; }
+  .panel { overflow: visible; }
+  .sell { grid-template-columns: 1fr; height: auto; }
+  .catalog .grid { max-height: 38vh; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  .cart { display: block; }
+  .cart .lines { flex: none; overflow: visible; }
+  .line { grid-template-columns: 1fr auto 72px; }
+  .toolbar { flex-wrap: wrap; }
+  .toolbar input { max-width: none; flex: 1 0 100%; }
+  .table { display: block; overflow-x: auto; white-space: nowrap; }
+  .modal, .modal.wide { width: 94vw; padding: 16px; }
+  .methods button { padding: 16px 4px; }
+  .facts { grid-template-columns: 120px 1fr; }
+  .two { grid-template-columns: 1fr; }
+  .receipt-preview { padding: 8px; }
+  .toasts { width: 92vw; bottom: 8px; }
+}
 
 /* Printing: only the receipt or report goes to the printer */
 .print-only { display: none; }

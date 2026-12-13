@@ -15,8 +15,8 @@
         "title": "Offline POS",
         "width": 1280,
         "height": 800,
-        "minWidth": 1024,
-        "minHeight": 680
+        "minWidth": 360,
+        "minHeight": 560
       }
     ],
     "security": {
