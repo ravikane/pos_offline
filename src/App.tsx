@@ -1,7 +1,9 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
-import { api, errorText, Settings, Shift, SyncStatus } from "./api";
+import { api, errorText, Sale, Settings, Shift, ShiftReport, SyncStatus } from "./api";
+import { Receipt, ShiftReportView } from "./components";
 import { configureMoney } from "./money";
-import { canPrint } from "./platform";
+import { isAndroid } from "./platform";
+import { printReportBt, printSaleBt } from "./printer";
 import SellScreen from "./screens/SellScreen";
 import SalesScreen from "./screens/SalesScreen";
 import ProductsScreen from "./screens/ProductsScreen";
@@ -30,7 +32,9 @@ export interface AppCtx {
   setSettings: (s: Settings) => void;
   notify: (text: string, kind?: "ok" | "error") => void;
   fail: (e: unknown) => void;
-  print: (node: ReactNode) => void;
+  /** Desktop: opens the print dialog. Android: sends to the Bluetooth printer. */
+  printSale: (sale: Sale, reprint?: boolean) => void;
+  printReport: (report: ShiftReport) => void;
   goTo: (tab: Tab) => void;
   refreshSync: () => void;
 }
@@ -115,9 +119,19 @@ export default function App() {
     },
     notify,
     fail,
-    // Android's web view has no print dialog, so printing is switched off there.
-    print: (node: ReactNode) => {
-      if (canPrint) setPrintNode(node);
+    printSale: (sale, reprint = false) => {
+      if (isAndroid) {
+        printSaleBt(sale, settings, reprint).then(() => notify("Printed"), fail);
+      } else {
+        setPrintNode(<Receipt sale={sale} settings={settings} reprint={reprint} />);
+      }
+    },
+    printReport: (report) => {
+      if (isAndroid) {
+        printReportBt(report, settings.shopName).then(() => notify("Printed"), fail);
+      } else {
+        setPrintNode(<ShiftReportView report={report} shopName={settings.shopName} />);
+      }
     },
     goTo: setTab,
     refreshSync,

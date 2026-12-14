@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, PayMethod, Product, Sale } from "../api";
 import { useApp } from "../App";
 import { Modal, MoneyInput, Receipt } from "../components";
-import { canPrint, isMobile } from "../platform";
+import { isAndroid, isMobile } from "../platform";
+import { loadPrinter } from "../printer";
 import { currencySymbol, money, num, parseMoney, percent, quickCash, taxFor } from "../money";
 
 interface Line {
@@ -11,7 +12,7 @@ interface Line {
 }
 
 export default function SellScreen() {
-  const { shift, settings, notify, fail, print, goTo, refreshSync } = useApp();
+  const { shift, settings, notify, fail, printSale, goTo, refreshSync } = useApp();
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<Line[]>([]);
   const [query, setQuery] = useState("");
@@ -30,23 +31,52 @@ export default function SellScreen() {
     if (!isMobile) setTimeout(() => scanRef.current?.focus(), 0);
   };
 
+  // The camera runs *behind* the app ("windowed" mode) so we can draw our own
+  // frame and Cancel button on top. While scanning, the page turns see-through.
+  const [scanning, setScanning] = useState(false);
+
+  async function cancelScan() {
+    try {
+      const { cancel } = await import("@tauri-apps/plugin-barcode-scanner");
+      await cancel(); // makes the pending scan() reject with "cancelled"
+    } catch {
+      // Nothing to cancel.
+    }
+  }
+
   async function scanWithCamera() {
+    let backListener: { unregister: () => Promise<void> } | null = null;
     try {
       const { scan, checkPermissions, requestPermissions, Format } = await import("@tauri-apps/plugin-barcode-scanner");
       let perm = await checkPermissions();
       if (perm !== "granted") perm = await requestPermissions();
       if (perm !== "granted") return notify("Allow camera access to scan barcodes", "error");
+
+      // Android's back gesture/button cancels the scan instead of leaving the app.
+      try {
+        const { onBackButtonPress } = await import("@tauri-apps/api/app");
+        backListener = await onBackButtonPress(() => void cancelScan());
+      } catch {
+        // Older Android shells: the on-screen Cancel button still works.
+      }
+
+      document.documentElement.classList.add("scanning");
+      setScanning(true);
       const result = await scan({
-        windowed: false,
+        windowed: true,
         formats: [Format.EAN13, Format.EAN8, Format.UPC_A, Format.UPC_E, Format.Code128, Format.Code39, Format.QRCode],
       });
       const found = await api.findProduct(result.content);
       if (found) add(found);
       else notify(`No product with barcode "${result.content}"`, "error");
     } catch (e) {
-      // Closing the camera without scanning lands here too; that is not an error worth showing.
+      // Pressing Cancel or Back lands here too; that is not an error worth showing.
       const msg = String(e ?? "");
       if (!/cancel/i.test(msg)) fail(e);
+    } finally {
+      document.documentElement.classList.remove("scanning");
+      setScanning(false);
+      if (backListener) await backListener.unregister().catch(() => {});
     }
   }
 
@@ -132,6 +162,7 @@ export default function SellScreen() {
       );
       setPaying(false);
       setDone(sale);
+      if (isAndroid && loadPrinter().autoPrint) printSale(sale);
       setCart([]);
       setDiscountText("");
       loadProducts();
@@ -246,6 +277,16 @@ export default function SellScreen() {
         </div>
       </section>
 
+      {scanning && (
+        <div className="scan-overlay" role="dialog" aria-label="Scanning barcode">
+          <div className="scan-hint">Point the camera at the barcode</div>
+          <div className="scan-frame" />
+          <button className="scan-cancel" onClick={() => void cancelScan()}>
+            Cancel
+          </button>
+        </div>
+      )}
+
       {paying && <PayModal total={total} onClose={() => { setPaying(false); focusScan(); }} onPay={complete} />}
 
       {done && (
@@ -257,7 +298,7 @@ export default function SellScreen() {
             <Receipt sale={done} settings={settings} />
           </div>
           <div className="actions">
-            {canPrint && <button onClick={() => print(<Receipt sale={done} settings={settings} />)}>Print receipt</button>}
+            <button onClick={() => printSale(done)}>Print receipt</button>
             <button className="primary" autoFocus onClick={newSale}>
               New sale (Enter)
             </button>

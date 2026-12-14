@@ -55,7 +55,7 @@ Build on the same operating system the shop computer uses.
 cd src-tauri && cargo test
 ```
 
-There are 14 tests. They cover sales, merging repeat scans, validation, partial and full refunds with a bill discount, tax included and tax added on top, shift cash counts, barcodes, stock moves, deleting products, price changes, upgrading an older database, tax rounding, and offline-then-online sync.
+There are 14 Rust tests. They cover sales, merging repeat scans, validation, partial and full refunds with a bill discount, tax included and tax added on top, shift cash counts, barcodes, stock moves, deleting products, price changes, upgrading an older database, tax rounding, and offline-then-online sync.
 
 ## How it works
 
@@ -150,7 +150,10 @@ The same app runs on Android phones and tablets (Android 7 or newer).
 
 - **Same code:** Rust, SQLite and React, with a layout that fits phone screens.
 - **Camera scanning:** on Android, a **Scan** button next to the search box opens the camera and reads EAN-13, EAN-8, UPC, Code 128, Code 39 and QR barcodes. Bluetooth barcode scanners also work, because they type like a keyboard.
-- **Printing:** Android's web view has no print dialog, so the Print buttons are hidden there. Receipts still show on screen. Bluetooth thermal printing would be a next step.
+- **Camera scanning:** the camera runs behind the app, with a frame to aim at and a big **Cancel** button. Android's back gesture also cancels the scan.
+- **Printing:** receipts go straight to a **Bluetooth thermal printer** (58 mm or 80 mm, ESC/POS). Pair the printer in Android Settings → Bluetooth, then go to **Settings → Receipt printer → Find paired printers**, pick it, choose the paper width, and press **Test print**. You can also turn on printing after every sale and opening the cash drawer (for drawers plugged into the printer).
+  - The receipt is sent as a picture rather than text, so Burmese product names and the Burmese footer print correctly even on printers without a Myanmar font.
+  - The code is in `src-tauri/plugins/bt-printer` (Kotlin, Bluetooth SPP) and `src/escpos.ts` (drawing and printer commands).
 - **Data:** stays on the device, in the app's private storage. Sync works the same way as on desktop.
 
 ### Get the APK

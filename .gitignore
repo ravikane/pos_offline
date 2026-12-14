@@ -3,3 +3,5 @@ dist
 src-tauri/target
 src-tauri/gen
 sync-server/data
+src-tauri/plugins/*/android/.tauri
+src-tauri/plugins/*/android/build

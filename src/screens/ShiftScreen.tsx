@@ -2,11 +2,10 @@ import { useEffect, useState } from "react";
 import { api, Shift, ShiftReport } from "../api";
 import { useApp } from "../App";
 import { Modal, MoneyInput, ShiftReportView } from "../components";
-import { canPrint } from "../platform";
 import { currencySymbol, dateTime, money, parseMoney } from "../money";
 
 export default function ShiftScreen() {
-  const { shift, settings, refreshShift, notify, fail, print, goTo, refreshSync } = useApp();
+  const { shift, settings, refreshShift, notify, fail, printReport, goTo, refreshSync } = useApp();
   const [live, setLive] = useState<ShiftReport | null>(null);
   const [history, setHistory] = useState<Shift[]>([]);
   const [viewing, setViewing] = useState<ShiftReport | null>(null);
@@ -148,9 +147,7 @@ export default function ShiftScreen() {
             <ShiftReportView report={viewing} shopName={settings.shopName} />
           </div>
           <div className="actions">
-            {canPrint && (
-              <button onClick={() => print(<ShiftReportView report={viewing} shopName={settings.shopName} />)}>Print</button>
-            )}
+            <button onClick={() => printReport(viewing)}>Print</button>
             <button className="primary" autoFocus onClick={() => setViewing(null)}>
               Done
             </button>

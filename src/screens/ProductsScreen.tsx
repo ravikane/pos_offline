@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api, Product } from "../api";
 import { useApp } from "../App";
 import { Modal, MoneyInput } from "../components";
-import { currencySymbol, num, parseMoney } from "../money";
+import { currencySymbol, money, num, parseMoney } from "../money";
+import { useNarrow } from "../platform";
 
 export default function ProductsScreen() {
   const { fail } = useApp();
@@ -12,6 +13,7 @@ export default function ProductsScreen() {
   const [editing, setEditing] = useState<Product | "new" | null>(null);
   const [stocking, setStocking] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState<Product | null>(null);
+  const narrow = useNarrow();
 
   const load = () => api.listProducts(search, showInactive).then(setList).catch(fail);
   useEffect(() => {
@@ -31,6 +33,32 @@ export default function ProductsScreen() {
           Add product
         </button>
       </div>
+      {narrow ? (
+        <div className="product-cards">
+          {list.map((p) => (
+            <div key={p.id} className={"product-card" + (p.active ? "" : " inactive")}>
+              <div className="pc-top">
+                <div className="pc-name">
+                  {p.name} {!p.active && <span className="tag">Hidden</span>}
+                </div>
+                <div className="pc-price">{money(p.price)}</div>
+              </div>
+              <div className="pc-meta">
+                <span className="mono">{p.barcode ?? "No barcode"}</span>
+                {p.category && <span> · {p.category}</span>}
+                <span className={p.stock <= 5 ? " low" : ""}> · {p.stock} in stock</span>
+              </div>
+              <div className="pc-actions">
+                <button onClick={() => setStocking(p)}>Stock</button>
+                <button onClick={() => setEditing(p)}>Edit</button>
+                <button className="danger-outline" onClick={() => setDeleting(p)}>
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
       <table className="table">
         <thead>
           <tr>
@@ -67,6 +95,7 @@ export default function ProductsScreen() {
           ))}
         </tbody>
       </table>
+      )}
       {list.length === 0 && <div className="muted pad">No products found.</div>}
 
       {editing && (

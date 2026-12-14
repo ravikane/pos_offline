@@ -19,6 +19,8 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 ureq = "2"
+# Bluetooth receipt printing (does its work on Android; empty on desktop)
+tauri-plugin-bt-printer = { path = "plugins/bt-printer" }
 
 [profile.release]
 opt-level = "s"

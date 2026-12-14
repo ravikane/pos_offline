@@ -1,0 +1,12 @@
+[package]
+name = "tauri-plugin-bt-printer"
+version = "0.1.0"
+description = "Print raw ESC/POS bytes to a paired Bluetooth receipt printer (Android)"
+edition = "2021"
+links = "tauri-plugin-bt-printer"
+
+[dependencies]
+tauri = { version = "2" }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

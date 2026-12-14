@@ -2,11 +2,10 @@ import { useEffect, useState } from "react";
 import { api, Sale, SaleSummary } from "../api";
 import { useApp } from "../App";
 import { Modal, Receipt } from "../components";
-import { canPrint } from "../platform";
 import { dateTime, methodLabel, money, num } from "../money";
 
 export default function SalesScreen() {
-  const { shift, settings, fail, notify, print, refreshSync } = useApp();
+  const { shift, settings, fail, notify, printSale, refreshSync } = useApp();
   const [allShifts, setAllShifts] = useState(!shift);
   const [search, setSearch] = useState("");
   const [list, setList] = useState<SaleSummary[]>([]);
@@ -76,9 +75,7 @@ export default function SalesScreen() {
               <div className="note">Already refunded: {money(selected.refundedTotal)}</div>
             )}
             <div className="actions">
-              {canPrint && (
-                <button onClick={() => print(<Receipt sale={selected} settings={settings} reprint />)}>Reprint</button>
-              )}
+              <button onClick={() => printSale(selected, true)}>Reprint</button>
               {selected.kind === "sale" && (
                 <button className="danger" disabled={!refundable} onClick={() => setRefunding(true)}>
                   Refund items
@@ -100,7 +97,7 @@ export default function SalesScreen() {
             setSelected(refund);
             load();
             refreshSync();
-            print(<Receipt sale={refund} settings={settings} />);
+            printSale(refund);
           }}
         />
       )}

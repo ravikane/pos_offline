@@ -2,6 +2,8 @@ import { ChangeEvent, useState } from "react";
 import { api, SyncStatus } from "../api";
 import { useApp } from "../App";
 import { dateTime } from "../money";
+import { isAndroid } from "../platform";
+import { BtPrinter, listPrinters, loadPrinter, PrinterConfig, printTestBt, savePrinter } from "../printer";
 
 export default function SettingsScreen(props: { sync: SyncStatus | null; onSync: (s: SyncStatus) => void }) {
   const { settings, setSettings, notify, fail } = useApp();
@@ -124,7 +126,8 @@ export default function SettingsScreen(props: { sync: SyncStatus | null; onSync:
       </section>
 
       <section className="panel">
-        <h2>Sync</h2>
+        {isAndroid && <PrinterSettings />}
+        <h2 className={isAndroid ? "gap" : ""}>Sync</h2>
         {s && (
           <dl className="facts">
             <dt>Server</dt>
@@ -164,6 +167,97 @@ export default function SettingsScreen(props: { sync: SyncStatus | null; onSync:
           <dd className="mono small">{settings.deviceId}</dd>
         </dl>
       </section>
+    </div>
+  );
+}
+
+function PrinterSettings() {
+  const { settings, notify, fail } = useApp();
+  const [cfg, setCfg] = useState<PrinterConfig>(loadPrinter());
+  const [found, setFound] = useState<BtPrinter[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const update = (patch: Partial<PrinterConfig>) => {
+    const next = { ...cfg, ...patch };
+    setCfg(next);
+    savePrinter(next);
+  };
+
+  async function find() {
+    setBusy(true);
+    try {
+      const list = await listPrinters();
+      setFound(list);
+      if (list.length === 0) notify("No paired devices. Pair the printer in Android's Bluetooth settings first.", "error");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function test() {
+    setBusy(true);
+    try {
+      await printTestBt(settings);
+      notify("Test page sent to the printer");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="printer-settings">
+      <h2>Receipt printer</h2>
+      <p className="muted small">
+        Works with Bluetooth thermal printers (58 mm or 80 mm). First pair the printer in Android Settings → Bluetooth
+        (the PIN is usually 0000 or 1234), then choose it here.
+      </p>
+      <dl className="facts">
+        <dt>Printer</dt>
+        <dd>{cfg.address ? `${cfg.name} (${cfg.address})` : "Not chosen"}</dd>
+      </dl>
+      <button disabled={busy} onClick={find}>
+        {busy && !found ? "Looking…" : "Find paired printers"}
+      </button>
+      {found && found.length > 0 && (
+        <div className="choice-list">
+          {found.map((p) => (
+            <button
+              key={p.address}
+              className={cfg.address === p.address ? "selected" : ""}
+              onClick={() => update({ address: p.address, name: p.name })}
+            >
+              <strong>{p.name}</strong>
+              <span className="muted small mono">{p.address}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="field gap-sm">Paper width</div>
+      <div className="segmented">
+        <button className={cfg.dots === 384 ? "selected" : ""} onClick={() => update({ dots: 384 })}>
+          58 mm
+        </button>
+        <button className={cfg.dots === 576 ? "selected" : ""} onClick={() => update({ dots: 576 })}>
+          80 mm
+        </button>
+      </div>
+
+      <label className="check field-check gap-sm">
+        <input type="checkbox" checked={cfg.autoPrint} onChange={(e) => update({ autoPrint: e.target.checked })} />
+        Print automatically after each sale
+      </label>
+      <label className="check field-check">
+        <input type="checkbox" checked={cfg.openDrawer} onChange={(e) => update({ openDrawer: e.target.checked })} />
+        Open the cash drawer on cash sales (drawer plugged into the printer)
+      </label>
+      <button className="primary" disabled={busy || !cfg.address} onClick={test}>
+        Test print
+      </button>
     </div>
   );
 }
