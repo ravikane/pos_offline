@@ -6,7 +6,7 @@ import { currencySymbol, money, num, parseMoney } from "../money";
 import { useNarrow } from "../platform";
 
 export default function ProductsScreen() {
-  const { fail } = useApp();
+  const { fail, catalogStamp } = useApp();
   const [search, setSearch] = useState("");
   const [showInactive, setShowInactive] = useState(false);
   const [list, setList] = useState<Product[]>([]);
@@ -18,7 +18,7 @@ export default function ProductsScreen() {
   const load = () => api.listProducts(search, showInactive).then(setList).catch(fail);
   useEffect(() => {
     load();
-  }, [search, showInactive]);
+  }, [search, showInactive, catalogStamp]);
 
   return (
     <section className="panel full">

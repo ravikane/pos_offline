@@ -37,6 +37,8 @@ export interface AppCtx {
   printReport: (report: ShiftReport) => void;
   goTo: (tab: Tab) => void;
   refreshSync: () => void;
+  /** Changes whenever new stock arrives from the server; screens reload on change. */
+  catalogStamp: string | null;
 }
 
 const Ctx = createContext<AppCtx | null>(null);
@@ -135,6 +137,7 @@ export default function App() {
     },
     goTo: setTab,
     refreshSync,
+    catalogStamp: sync?.lastPullAt ?? null,
   };
 
   return (

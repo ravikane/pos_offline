@@ -12,7 +12,7 @@ interface Line {
 }
 
 export default function SellScreen() {
-  const { shift, settings, notify, fail, printSale, goTo, refreshSync } = useApp();
+  const { shift, settings, notify, fail, printSale, goTo, refreshSync, catalogStamp } = useApp();
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<Line[]>([]);
   const [query, setQuery] = useState("");
@@ -22,9 +22,10 @@ export default function SellScreen() {
   const scanRef = useRef<HTMLInputElement>(null);
 
   const loadProducts = () => api.listProducts().then(setProducts).catch(fail);
+  // Reload when the screen opens and whenever fresh stock arrives from the server.
   useEffect(() => {
     loadProducts();
-  }, []);
+  }, [catalogStamp]);
 
   // On phones, focusing the box would pop up the on-screen keyboard after every item.
   const focusScan = () => {

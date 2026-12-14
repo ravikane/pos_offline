@@ -138,6 +138,14 @@ export default function SettingsScreen(props: { sync: SyncStatus | null; onSync:
             <dd>{s.sent}</dd>
             <dt>Last success</dt>
             <dd>{s.lastSuccessAt ? dateTime(s.lastSuccessAt) : "Never"}</dd>
+            <dt>Shared stock</dt>
+            <dd>
+              {s.lastPullAt
+                ? `Downloaded ${dateTime(s.lastPullAt)}`
+                : s.serverUrl
+                  ? "Not downloaded yet"
+                  : "Off (no server)"}
+            </dd>
             {s.lastError && (
               <>
                 <dt>Last error</dt>
@@ -147,8 +155,10 @@ export default function SettingsScreen(props: { sync: SyncStatus | null; onSync:
           </dl>
         )}
         <p className="muted small">
-          The app tries to sync every 20 seconds. Selling never waits for it: if the internet is down, changes queue up and
-          go out later.
+          Every 20 seconds the app sends this till's sales to the server, then downloads the shop-wide product list and
+          stock, so every till sees what the others sold. Selling never waits for it: if the internet is down, sales
+          queue up and go out later. The first till to connect shares its product list; tills that join later take the
+          shop's list instead of their own sample products.
         </p>
         <button disabled={syncing || !s?.serverUrl} onClick={syncNow}>
           {syncing ? "Syncing…" : "Sync now"}

@@ -124,6 +124,9 @@ export interface SyncStatus {
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
   lastError: string | null;
+  /** When the shared product list and stock were last downloaded. */
+  lastPullAt: string | null;
+  catalogShared: boolean;
 }
 
 export const api = {

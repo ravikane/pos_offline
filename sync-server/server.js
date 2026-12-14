@@ -8,6 +8,8 @@
 //
 // Events are appended to sync-server/data/events.jsonl. Each event is stored once,
 // keyed by deviceId + event id, so repeated sends after a lost reply are harmless.
+// Like the Supabase version, it keeps one shared product list and stock count:
+// GET /sync returns { products: [...] } for the tills to download.
 
 import http from "node:http";
 import fs from "node:fs";
@@ -21,12 +23,44 @@ fs.mkdirSync(dir, { recursive: true });
 
 const seen = new Set();
 const events = [];
+const products = new Map(); // id -> { id, barcode, name, price, stock, category, active }
+
+// Same rules as supabase/02_shared_stock.sql
+function applyStock(e) {
+  const p = e.payload;
+  switch (e.entity) {
+    case "product": {
+      const old = products.get(p.id);
+      products.set(p.id, { id: p.id, barcode: p.barcode ?? null, name: p.name, price: p.price, category: p.category ?? null, active: p.active !== false, stock: old ? old.stock : (p.stock ?? 0) });
+      break;
+    }
+    case "product_delete": {
+      const old = products.get(e.entityId);
+      if (old) old.active = false;
+      break;
+    }
+    case "stock_adjustment": {
+      const old = products.get(p.product?.id);
+      if (old) old.stock += p.change;
+      break;
+    }
+    case "sale":
+    case "refund":
+      for (const item of p.items ?? []) {
+        const old = products.get(item.productId);
+        if (old) old.stock -= item.qty;
+      }
+      break;
+  }
+}
+
 if (fs.existsSync(file)) {
   for (const line of fs.readFileSync(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
     const e = JSON.parse(line);
     seen.add(`${e.deviceId}:${e.id}`);
     events.push(e);
+    applyStock(e);
   }
 }
 
@@ -56,6 +90,9 @@ function send(res, status, body) {
 
 http
   .createServer((req, res) => {
+    if (req.method === "GET" && req.url.startsWith("/sync")) {
+      return send(res, 200, { products: [...products.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+    }
     if (req.method === "GET") return send(res, 200, summary());
     if (req.method !== "POST" || !req.url.startsWith("/sync")) return send(res, 404, { error: "POST /sync" });
 
@@ -81,6 +118,7 @@ http
         seen.add(key);
         const rec = { deviceId: body.deviceId, ...e, receivedAt: new Date().toISOString() };
         events.push(rec);
+        applyStock(rec);
         lines.push(JSON.stringify(rec));
         stored++;
       }

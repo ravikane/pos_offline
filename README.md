@@ -55,7 +55,7 @@ Build on the same operating system the shop computer uses.
 cd src-tauri && cargo test
 ```
 
-There are 14 Rust tests. They cover sales, merging repeat scans, validation, partial and full refunds with a bill discount, tax included and tax added on top, shift cash counts, barcodes, stock moves, deleting products, price changes, upgrading an older database, tax rounding, and offline-then-online sync.
+There are 17 Rust tests, including two tills selling and syncing against a fake shop server. They cover sales, merging repeat scans, validation, partial and full refunds with a bill discount, tax included and tax added on top, shift cash counts, barcodes, stock moves, deleting products, price changes, upgrading an older database, tax rounding, and offline-then-online sync.
 
 ## How it works
 
@@ -90,6 +90,23 @@ React screens  ──invoke──▶  Rust commands (lib.rs)  ──▶  db.rs  
 - macOS: `~/Library/Application Support/com.nainglinn.offlinepos/`
 
 A copy goes into `backups/` next to it every time a shift closes, and the newest 30 are kept. **Settings → Back up now** makes an extra copy at any time. Copy that folder to a USB drive regularly: if the disk dies, the backups are all you have.
+
+## Shared stock across tills
+
+With a sync server, all tills share **one product list and one stock count**:
+
+1. A till sells offline as usual. Its own stock goes down at once.
+2. Every 20 seconds, when online, it **uploads** what happened ("sold 2 water", "refunded 1", "delivery +24"). The server applies each event to the shared stock **exactly once**.
+3. It then **downloads** the shop-wide list and stock. Its local stock becomes *server stock − its own sales not uploaded yet*, so sales made offline are never lost or double-counted.
+
+Tills send changes, never totals. Two tills both saying "48 left" would overwrite each other's sales, while "sold 2" and "sold 3" always add up correctly.
+
+- **The first till** that connects to an empty server shares its product list.
+- **Tills that join later** take the shop's list. Their unused sample products and duplicate barcodes are dropped, not uploaded.
+- **Price and name changes** made on any till reach the others on their next sync.
+- **Two tills offline at the same time** can both sell the last item. The shared stock then shows **−1**, which tells you to recount.
+
+The server side is in `supabase/`: `01_setup.sql`, `02_shared_stock.sql` and `functions/pos-sync/index.ts`. The test server (`npm run sync-server`) follows the same rules.
 
 ## Sync (optional)
 

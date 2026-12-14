@@ -11,7 +11,7 @@
 use chrono::Local;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 // ---------------------------------------------------------------------------
@@ -285,6 +285,23 @@ pub struct SyncStatus {
     pub last_attempt_at: Option<String>,
     pub last_success_at: Option<String>,
     pub last_error: Option<String>,
+    /// When the shared product list and stock were last downloaded.
+    pub last_pull_at: Option<String>,
+    /// true once this till uses the server's shared product list.
+    pub catalog_shared: bool,
+}
+
+/// A product as the server sends it, with the shared stock count.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteProduct {
+    pub id: String,
+    pub barcode: Option<String>,
+    pub name: String,
+    pub price: i64,
+    pub stock: i64,
+    pub category: Option<String>,
+    pub active: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -511,6 +528,7 @@ fn seed_demo_products(conn: &Connection) -> Res<()> {
         ("8830000000097", "Toothpaste 160g", 4500, 10, "Personal care"),
         ("8830000000103", "Tissue pack", 2000, 20, "Household"),
     ];
+    let mut demo_ids = Vec::new();
     for (barcode, name, price, stock, category) in items {
         let id = new_id();
         let ts = now();
@@ -521,7 +539,11 @@ fn seed_demo_products(conn: &Connection) -> Res<()> {
         )?;
         move_stock(conn, &id, stock, "initial", None)?;
         enqueue(conn, "product", &id, &get_product(conn, &id)?)?;
+        demo_ids.push(id);
     }
+    // Remembered so a till joining a shop that already has a product list
+    // can drop these unused samples instead of uploading them.
+    set_setting(conn, "demo_product_ids", &demo_ids.join(","))?;
     Ok(())
 }
 
@@ -594,6 +616,9 @@ pub fn save_settings(conn: &Connection, input: &SettingsInput) -> Res<Settings> 
     set_setting(conn, "tax_label", tax_label)?;
     set_setting(conn, "tax_rate_bp", &input.tax_rate_bp.to_string())?;
     set_setting(conn, "tax_inclusive", if input.tax_inclusive { "1" } else { "0" })?;
+    if setting(conn, "server_url")? != url {
+        set_setting(conn, "catalog_joined", "0")?;
+    }
     set_setting(conn, "server_url", url)?;
     get_settings(conn)
 }
@@ -684,7 +709,167 @@ pub fn sync_status(conn: &Connection) -> Res<SyncStatus> {
         last_attempt_at: opt("sync_last_attempt_at")?,
         last_success_at: opt("sync_last_success_at")?,
         last_error: opt("sync_last_error")?,
+        last_pull_at: opt("catalog_last_pull_at")?,
+        catalog_shared: setting(conn, "catalog_joined")? == "1",
     })
+}
+
+pub fn catalog_joined(conn: &Connection) -> Res<bool> {
+    Ok(setting(conn, "catalog_joined")? == "1")
+}
+
+/// Stock changes this till has made that the server hasn't received yet,
+/// per product. Read from the unsent outbox events.
+pub fn pending_stock_deltas(conn: &Connection) -> Res<HashMap<String, i64>> {
+    let mut deltas: HashMap<String, i64> = HashMap::new();
+    let mut stmt = conn.prepare("SELECT entity, payload FROM outbox WHERE sent_at IS NULL")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (entity, payload) = row?;
+        let v: serde_json::Value = serde_json::from_str(&payload)?;
+        match entity.as_str() {
+            "sale" | "refund" => {
+                for item in v["items"].as_array().into_iter().flatten() {
+                    if let (Some(id), Some(qty)) = (item["productId"].as_str(), item["qty"].as_i64()) {
+                        *deltas.entry(id.to_string()).or_default() -= qty;
+                    }
+                }
+            }
+            "stock_adjustment" => {
+                if let (Some(id), Some(change)) = (v["product"]["id"].as_str(), v["change"].as_i64()) {
+                    *deltas.entry(id.to_string()).or_default() += change;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(deltas)
+}
+
+/// Brings this till's products and stock in line with the server.
+///
+/// local stock = server stock + this till's changes the server hasn't seen yet,
+/// so sales made while offline (or during the download) are never lost.
+///
+/// The first time a till connects to a server that already has products, its
+/// unused sample products (and duplicates of shared barcodes) are removed
+/// instead of being uploaded. Returns how many products changed.
+pub fn apply_catalog(conn: &mut Connection, remote: &[RemoteProduct]) -> Res<usize> {
+    let tx = conn.transaction()?;
+    let remote_ids: HashSet<&str> = remote.iter().map(|r| r.id.as_str()).collect();
+
+    if setting(&tx, "catalog_joined")? != "1" {
+        if !remote.is_empty() {
+            let demo: HashSet<String> = setting(&tx, "demo_product_ids")?
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+            let remote_barcodes: HashSet<&str> = remote.iter().filter_map(|r| r.barcode.as_deref()).collect();
+            let local: Vec<(String, Option<String>)> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id, barcode FROM products p
+                     WHERE NOT EXISTS (SELECT 1 FROM sale_items i WHERE i.product_id = p.id)",
+                )?;
+                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            for (id, barcode) in local {
+                let duplicate = barcode.as_deref().is_some_and(|b| remote_barcodes.contains(b));
+                if remote_ids.contains(id.as_str()) || !(demo.contains(&id) || duplicate) {
+                    continue; // the shop's own product, it will be uploaded
+                }
+                tx.execute(
+                    "DELETE FROM outbox WHERE sent_at IS NULL AND entity IN ('product', 'stock_adjustment') AND entity_id = ?1",
+                    [&id],
+                )?;
+                tx.execute("DELETE FROM stock_movements WHERE product_id = ?1", [&id])?;
+                tx.execute("DELETE FROM products WHERE id = ?1", [&id])?;
+            }
+        } else {
+            // This is the first till on an empty server: share the whole product
+            // list with today's stock (it may have been sent before the server
+            // kept a shared list, so send it again; the server ignores repeats).
+            let all = list_products(&tx, "", true)?;
+            for p in &all {
+                enqueue(&tx, "product", &p.id, p)?;
+            }
+        }
+        set_setting(&tx, "catalog_joined", "1")?;
+    }
+
+    let pending = pending_stock_deltas(&tx)?;
+    // Products edited here but not uploaded yet keep their local details.
+    let edited_here: HashSet<String> = {
+        let mut stmt = tx.prepare("SELECT DISTINCT entity_id FROM outbox WHERE sent_at IS NULL AND entity = 'product'")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<HashSet<_>, _>>()?
+    };
+    let ts = now();
+    let mut changed = 0;
+    for r in remote {
+        let local: Option<Product> = tx
+            .query_row(&format!("SELECT {PRODUCT_COLS} FROM products WHERE id = ?1"), [&r.id], row_to_product)
+            .optional()?;
+        if local.is_none() && !r.active {
+            continue; // deleted elsewhere and never on this till
+        }
+        let stock = r.stock + pending.get(&r.id).copied().unwrap_or(0);
+        if let Some(p) = local.as_ref().filter(|_| edited_here.contains(&r.id)) {
+            if p.stock != stock {
+                tx.execute("UPDATE products SET stock = ?2, updated_at = ?3 WHERE id = ?1", params![r.id, stock, ts])?;
+                tx.execute(
+                    "INSERT INTO stock_movements (id, product_id, change, reason, ref_id, created_at) VALUES (?1, ?2, ?3, 'sync', NULL, ?4)",
+                    params![new_id(), r.id, stock - p.stock, ts],
+                )?;
+                changed += 1;
+            }
+            continue;
+        }
+        let barcode = r.barcode.as_deref().map(str::trim).filter(|b| !b.is_empty());
+        if let Some(b) = barcode {
+            // Another local product holding this barcode loses it; the shared list wins.
+            tx.execute("UPDATE products SET barcode = NULL WHERE barcode = ?1 AND id != ?2", params![b, r.id])?;
+        }
+        let wanted = Product {
+            id: r.id.clone(),
+            barcode: barcode.map(String::from),
+            name: r.name.clone(),
+            price: r.price,
+            stock,
+            category: r.category.clone().filter(|c| !c.is_empty()),
+            active: r.active,
+        };
+        match local {
+            Some(p) if p == wanted => {}
+            Some(p) => {
+                tx.execute(
+                    "UPDATE products SET barcode = ?2, name = ?3, price = ?4, stock = ?5, category = ?6, active = ?7, updated_at = ?8
+                     WHERE id = ?1",
+                    params![wanted.id, wanted.barcode, wanted.name, wanted.price, wanted.stock, wanted.category, wanted.active, ts],
+                )?;
+                if p.stock != stock {
+                    // Recorded locally for the stock history; not sent back to the server.
+                    tx.execute(
+                        "INSERT INTO stock_movements (id, product_id, change, reason, ref_id, created_at) VALUES (?1, ?2, ?3, 'sync', NULL, ?4)",
+                        params![new_id(), wanted.id, stock - p.stock, ts],
+                    )?;
+                }
+                changed += 1;
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO products (id, barcode, name, price, stock, category, active, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+                    params![wanted.id, wanted.barcode, wanted.name, wanted.price, wanted.stock, wanted.category, wanted.active, ts],
+                )?;
+                changed += 1;
+            }
+        }
+    }
+    set_setting(&tx, "catalog_last_pull_at", &ts)?;
+    tx.commit()?;
+    Ok(changed)
 }
 
 // ---------------------------------------------------------------------------
